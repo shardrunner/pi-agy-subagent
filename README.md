@@ -37,15 +37,19 @@ Read-only runs use that:
 - agy's workspace is an empty scratch directory; `cwd` stays outside it, so every access to it needs approval.
 - Reads and searches are approved. A shell command is approved only if each part of it (split at `;`, `&&`,
   `||`, `|`) is a known read-only program with safe arguments: `ls`, `cat`, `rg`, `find` without
-  `-exec`/`-delete`, `git log/diff/show/...` and similar (see [policy.ts](policy.ts)). Substitutions, backslashes,
-  redirections other than to `/dev/null`, and everything else are denied.
-- agy ends its turn after a denial, so the extension tells it what was denied and asks it to continue (up to 3 times).
+  `-exec`/`-delete`, `git log/diff/show/...` and similar (see [policy.ts](policy.ts)). Unquoted backslashes,
+  comments, newlines, substitutions, redirections other than to `/dev/null`, and everything else are denied.
+- agy ends its turn after a denial, so the extension tells it what was denied and asks it to continue (up to 10 times).
 - agy runs with its own app data directory, `~/.gemini/antigravity-pi`, so allow rules from your normal agy
   settings, such as `command(cp)`, do not apply. Rules in the shared `~/.gemini/config/config.json` still would.
 - agy writes to temp directories without asking, so read-only runs refuse a `cwd` under `/tmp`, `/var/tmp`
   or `$TMPDIR`.
 
-Read-only means no changes, not confidentiality: the agent may read any file.
+This stops every change agy asks permission for, which covers an agent that tries to edit, write or run something
+by mistake. It is not a sandbox against an agent that sets out to escape it: agy writes to its workspace and temp
+directories without asking, so such an agent could stage files there (for example a git config with `core.fsmonitor`,
+or files named like options for an unquoted glob) and trigger them with an approved command. Nor is it
+confidentiality: the agent may read any file.
 
 To open a session in agy itself: `agy --app-data-dir antigravity-pi --conversation <session id>`.
 

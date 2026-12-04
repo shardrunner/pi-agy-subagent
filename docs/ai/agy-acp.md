@@ -21,6 +21,7 @@ Probed with a raw JSON-RPC client against `agy acp`.
   `tool_call` / `tool_call_update` (with `kind`, `title`, `rawInput`), `usage_update`, `session_info_update`.
 - `session/resume` works from a new process with a different workspace `cwd` and keeps the conversation, but not
   the model: a session created with `gemini-4-neon-low` resumed as agy's default `gemini-4-neon-high`.
+- `run_command` runs commands with bash, even when `$SHELL` is fish; policy.ts parses bash syntax.
 - Tool kinds seen: `read` (read_file), `edit` (write_file, edit_file), `execute` (run_command, rawInput.CommandLine).
   The `minimal` agent (user-defined in `~/.gemini/config/agents`) has no list or grep tool: it uses `ls` and `rg`.
 

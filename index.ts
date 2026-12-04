@@ -26,7 +26,8 @@ const Params = Type.Object({
 	agent: Type.Optional(Type.String({ description: "agy agent name, as listed by `agy agents`" })),
 	allowWrites: Type.Optional(
 		Type.Boolean({
-			description: "Let the agent edit files and run any command in cwd. Default false: read-only",
+			description:
+				"Approve every permission request: the agent may edit any file and run any command. Default false: read-only",
 		}),
 	),
 	resume: Type.Optional(Type.String({ description: "Session id from an earlier agy_subagent result to continue" })),

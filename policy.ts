@@ -23,7 +23,6 @@ const SIMPLE = new Set([
 	"readlink",
 	"realpath",
 	"stat",
-	"tail",
 	"tr",
 	"true",
 	"wc",
@@ -64,7 +63,7 @@ const HARMLESS_REDIRECTS = [
 
 /** The approved commands, for telling the agent. */
 export const READ_ONLY_COMMANDS =
-	`${[...SIMPLE, "cd", "find", "rg", "sort", "uniq"].sort().join(", ")} and git ` +
+	`${[...SIMPLE, "cd", "find", "rg", "sort", "tail", "uniq"].sort().join(", ")} and git ` +
 	`${[...GIT_READ].join(", ")}, branch --show-current`;
 
 export interface PermissionToolCall {
@@ -85,9 +84,14 @@ export function isReadOnlyCommand(line: string): boolean {
 	return segments !== undefined && segments.length > 0 && segments.every(isReadOnlySegment);
 }
 
-/** Splits a shell line into the words of each `;`, `&&`, `||` or `|` part, or undefined for constructs it rejects. */
+/**
+ * Splits a bash command line (agy runs commands with bash) into the words of each `;`, `&&`, `||` or `|` part,
+ * or returns undefined for constructs it rejects.
+ */
 function splitCommand(line: string): string[][] | undefined {
 	let text = line.trim();
+	// Newlines separate commands and, after a backslash, vanish even inside double quotes.
+	if (/[\n\r]/.test(text)) return undefined;
 	for (const redirect of HARMLESS_REDIRECTS) text = text.replace(redirect, " ");
 
 	const segments: string[][] = [];
@@ -120,15 +124,15 @@ function splitCommand(line: string): string[][] | undefined {
 				word += text[i] ?? "";
 			}
 			if (i >= text.length) return undefined;
-		} else if (/\s/.test(c) && c !== "\n") {
+		} else if (/\s/.test(c)) {
 			endWord();
-		} else if (c === ";" || c === "\n") {
+		} else if (c === ";") {
 			if (!endSegment()) return undefined;
 		} else if (c === "|" || c === "&") {
 			if (text[i + 1] === c) i++;
 			else if (c === "&") return undefined;
 			if (!endSegment()) return undefined;
-		} else if ("<>()`${}\\".includes(c)) {
+		} else if ("<>()`${}\\#".includes(c)) {
 			return undefined;
 		} else {
 			word = (word ?? "") + c;
@@ -146,11 +150,13 @@ function isReadOnlySegment(words: string[]): boolean {
 		case "cd":
 			return args.length <= 1;
 		case "sort":
-			return !args.some((a) => /^--(output|compress-program)/.test(a) || /^-[a-zA-Z]*o/.test(a));
+			return !args.some((a) => isLongOption(a, ["output", "compress-program"]) || /^-[a-zA-Z]*o/.test(a));
 		case "uniq":
-			return args.filter((a) => !a.startsWith("-")).length <= 1;
+			return args.filter((a) => a === "-" || !a.startsWith("-")).length <= 1;
+		case "tail":
+			return !args.some((a) => isLongOption(a, ["follow"]) || /^-[a-zA-Z0-9]*[fF]/.test(a));
 		case "rg":
-			return !args.some((a) => /^--(pre|hostname-bin)($|=)/.test(a));
+			return !args.some((a) => isLongOption(a, ["pre", "hostname-bin"]));
 		case "find":
 			return !args.some((a) => FIND_DENY.has(a));
 		case "git":
@@ -173,9 +179,14 @@ function isReadOnlyGit(args: string[]): boolean {
 	if (subcommand === undefined || !GIT_READ.has(subcommand)) return false;
 	return !rest.some(
 		(a) =>
-			a.startsWith("--output") ||
-			a === "--ext-diff" ||
-			a.startsWith("--open-files-in-pager") ||
+			isLongOption(a, ["output", "ext-diff", "open-files-in-pager"]) ||
 			(subcommand === "grep" && /^-[a-zA-Z]*O/.test(a)),
 	);
+}
+
+/** Whether `arg` names one of the long options, also abbreviated, as GNU getopt and git accept. */
+function isLongOption(arg: string, names: string[]): boolean {
+	if (!arg.startsWith("--")) return false;
+	const name = arg.slice(2).split("=")[0]!;
+	return name.length > 0 && names.some((n) => n.startsWith(name));
 }

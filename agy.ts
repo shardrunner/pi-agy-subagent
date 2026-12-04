@@ -17,7 +17,8 @@ export const DEFAULT_MODEL = "gemini-4-neon";
 export const DEFAULT_THINKING = "high";
 /** Relative names resolve under ~/.gemini. */
 const APP_DATA_DIR = "antigravity-pi";
-const MAX_CONTINUATIONS = 3;
+// A long review can hit several denials; each one ends agy's turn.
+const MAX_CONTINUATIONS = 10;
 
 export interface AgyRunOptions {
 	task: string;
@@ -60,7 +61,7 @@ interface PermissionRequest {
 export async function runAgy(options: AgyRunOptions): Promise<AgyRunResult> {
 	const cwd = await realpath(options.cwd);
 	if (!(await stat(cwd)).isDirectory()) throw new Error(`${cwd} is not a directory`);
-	if (!options.allowWrites && isInTempDir(cwd)) {
+	if (!options.allowWrites && (await isInTempDir(cwd))) {
 		throw new Error(
 			`Read-only runs cannot protect ${cwd}: it is in a temp directory, where agy writes without asking. ` +
 				"Use a directory outside the temp directories or allow writes.",
@@ -153,7 +154,8 @@ export async function runAgy(options: AgyRunOptions): Promise<AgyRunResult> {
 				continue;
 			}
 			if (!answer.trim()) {
-				throw new Error(`agy returned no answer (stop reason ${result.stopReason}; session ${sessionId})`);
+				const deniedNote = denied.length ? `; denied: ${denied.join("; ")}` : "";
+				throw new Error(`agy returned no answer (stop reason ${result.stopReason}; session ${sessionId}${deniedNote})`);
 			}
 			return { ...progress, sessionId, modelId, answer: answer.trim(), tokens };
 		}
@@ -163,7 +165,7 @@ export async function runAgy(options: AgyRunOptions): Promise<AgyRunResult> {
 		}
 		throw error;
 	} finally {
-		connection.close();
+		await connection.close();
 		if (!options.allowWrites) await rm(workspace, { recursive: true, force: true });
 	}
 }
@@ -197,8 +199,9 @@ function describe(toolCall: PermissionToolCall): string {
 	return [toolCall.kind, toolCall.title].filter(Boolean).join(" ") || "unknown action";
 }
 
-function isInTempDir(path: string): boolean {
-	return [tmpdir(), "/tmp", "/var/tmp"].some((root) => path === root || path.startsWith(root + sep));
+async function isInTempDir(path: string): Promise<boolean> {
+	const roots = await Promise.all([tmpdir(), "/tmp", "/var/tmp"].map((root) => realpath(root).catch(() => root)));
+	return roots.some((root) => path === root || path.startsWith(root + sep));
 }
 
 interface AcpHandlers {
@@ -218,7 +221,14 @@ class AcpConnection {
 	constructor(child: ChildProcess, handlers: AcpHandlers) {
 		this.child = child;
 		this.handlers = handlers;
-		createInterface({ input: child.stdout! }).on("line", (line) => this.receive(line));
+		createInterface({ input: child.stdout! }).on("line", (line) => {
+			try {
+				this.receive(line);
+			} catch (error) {
+				this.fail(new Error(`Unexpected message from agy: ${(error as Error).message}: ${line.slice(0, 200)}`));
+				child.kill("SIGTERM");
+			}
+		});
 		child.stderr!.on("data", (chunk) => (this.stderr = (this.stderr + chunk).slice(-2000)));
 		child.stdin!.on("error", () => {}); // A dead agy is reported through "exit".
 		child.on("error", (error) => this.fail(new Error(`Could not run agy: ${error.message}`)));
@@ -240,10 +250,14 @@ class AcpConnection {
 		});
 	}
 
-	close(): void {
+	/** Stops agy and waits until it has exited. */
+	async close(): Promise<void> {
 		if (this.child.exitCode !== null || this.child.signalCode !== null) return;
+		const exited = new Promise((resolve) => this.child.once("exit", resolve));
 		this.child.kill("SIGTERM");
-		setTimeout(() => this.child.kill("SIGKILL"), 5000).unref();
+		const timer = setTimeout(() => this.child.kill("SIGKILL"), 5000);
+		await exited;
+		clearTimeout(timer);
 	}
 
 	private send(message: object): void {
