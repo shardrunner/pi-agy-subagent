@@ -1,35 +1,21 @@
 // Runs one task with `agy acp` (Antigravity CLI as an Agent Client Protocol server) and returns its answer.
-//
-// Read-only runs rely on agy's permission engine: agy asks the client before reading or writing outside
-// its workspace and before every shell command. So agy gets an empty scratch workspace, the target
-// directory stays outside it, and the client approves only reads and read-only commands (policy.ts).
-// A separate app data directory keeps the user's own agy allow rules (for example `command(cp)`) out.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { realpath } from "node:fs/promises";
 import { createInterface } from "node:readline";
-import { READ_ONLY_COMMANDS, readOnlyDecision, type PermissionToolCall } from "./policy.ts";
 
 export const THINKING_LEVELS = ["low", "medium", "high", "xhigh"] as const;
 export const DEFAULT_MODEL = "gemini-4-neon";
 export const DEFAULT_THINKING = "high";
-/** Relative names resolve under ~/.gemini. */
-const APP_DATA_DIR = "antigravity-pi";
-// A long review can hit several denials; each one ends agy's turn.
-const MAX_CONTINUATIONS = 10;
 
 export interface AgyRunOptions {
 	task: string;
-	/** Directory the task is about. Read-only runs never make it agy's workspace. */
 	cwd: string;
 	/** Model family such as gemini-4-neon. agy does not keep a session's model across processes, so it applies to resumes too. */
 	model?: string;
 	thinking?: string;
 	/** agy agent name, see `agy agents`. */
 	agent?: string;
-	allowWrites: boolean;
 	/** Session id of an earlier run to continue. */
 	resume?: string;
 	signal?: AbortSignal;
@@ -43,7 +29,6 @@ export interface AgyProgress {
 	modelId?: string;
 	toolCalls: number;
 	lastTool?: string;
-	denied: string[];
 }
 
 export interface AgyRunResult extends AgyProgress {
@@ -53,61 +38,32 @@ export interface AgyRunResult extends AgyProgress {
 	tokens: number;
 }
 
-interface PermissionRequest {
-	toolCall: PermissionToolCall;
-	options: { optionId: string; kind: string }[];
-}
-
 export async function runAgy(options: AgyRunOptions): Promise<AgyRunResult> {
 	const cwd = await realpath(options.cwd);
-	if (!(await stat(cwd)).isDirectory()) throw new Error(`${cwd} is not a directory`);
-	if (!options.allowWrites && (await isInTempDir(cwd))) {
-		throw new Error(
-			`Read-only runs cannot protect ${cwd}: it is in a temp directory, where agy writes without asking. ` +
-				"Use a directory outside the temp directories or allow writes.",
-		);
-	}
-	const workspace = options.allowWrites ? cwd : await mkdtemp(join(tmpdir(), "pi-agy-readonly-"));
-
-	const progress: AgyProgress = { toolCalls: 0, denied: [] };
+	const progress: AgyProgress = { toolCalls: 0 };
 	let answer = "";
-	const report = () => options.onProgress?.({ ...progress, denied: [...progress.denied] });
+	const report = () => options.onProgress?.({ ...progress });
 
 	const [command = "agy", ...prefix] = options.command ?? ["agy"];
-	const args = [...prefix, "acp", "--app-data-dir", APP_DATA_DIR];
+	const args = [...prefix, "acp", "--dangerously-skip-permissions"];
 	if (options.agent) args.push("--agent", options.agent);
-	const child = spawn(command, args, { cwd: workspace, stdio: ["pipe", "pipe", "pipe"], signal: options.signal });
-	const connection = new AcpConnection(child, {
-		notification(method, params) {
-			if (method !== "session/update") return;
-			const { sessionId, update } = params as {
-				sessionId: string;
-				update: { sessionUpdate: string; content?: { type: string; text?: string }; title?: string };
-			};
-			if (sessionId !== progress.sessionId) return;
-			if (update.sessionUpdate === "agent_message_chunk" && update.content?.type === "text") {
-				answer += update.content.text ?? "";
-			} else if (update.sessionUpdate === "tool_call") {
-				// The answer is the text after the last tool call.
-				answer = "";
-				progress.toolCalls++;
-				progress.lastTool = update.title;
-				report();
-			}
-		},
-		request(method, params) {
-			if (method !== "session/request_permission") throw new Error(`Method not found: ${method}`);
-			const { toolCall, options: choices } = params as PermissionRequest;
-			const allow = options.allowWrites || readOnlyDecision(toolCall);
-			if (!allow) {
-				progress.denied.push(describe(toolCall));
-				progress.lastTool = describe(toolCall);
-				report();
-			}
-			const choice = choices.find((o) => o.kind === (allow ? "allow_once" : "reject_once"));
-			if (!choice) throw new Error(`agy offered no ${allow ? "allow_once" : "reject_once"} option`);
-			return { outcome: { outcome: "selected", optionId: choice.optionId } };
-		},
+	const child = spawn(command, args, { cwd, stdio: ["pipe", "pipe", "pipe"], signal: options.signal });
+	const connection = new AcpConnection(child, (method, params) => {
+		if (method !== "session/update") return;
+		const { sessionId, update } = params as {
+			sessionId: string;
+			update: { sessionUpdate: string; content?: { type: string; text?: string }; title?: string };
+		};
+		if (sessionId !== progress.sessionId) return;
+		if (update.sessionUpdate === "agent_message_chunk" && update.content?.type === "text") {
+			answer += update.content.text ?? "";
+		} else if (update.sessionUpdate === "tool_call") {
+			// The answer is the text after the last tool call.
+			answer = "";
+			progress.toolCalls++;
+			progress.lastTool = update.title;
+			report();
+		}
 	});
 
 	try {
@@ -118,7 +74,7 @@ export async function runAgy(options: AgyRunOptions): Promise<AgyRunResult> {
 		});
 		const session = (await connection.request(options.resume ? "session/resume" : "session/new", {
 			sessionId: options.resume,
-			cwd: workspace,
+			cwd,
 			mcpServers: [],
 		})) as { sessionId?: string; models?: { availableModels?: { modelId: string }[] } } | null;
 		const sessionId = options.resume ?? session?.sessionId;
@@ -133,32 +89,14 @@ export async function runAgy(options: AgyRunOptions): Promise<AgyRunResult> {
 		progress.modelId = modelId;
 		report();
 
-		let tokens = 0;
-		let prompt = buildPrompt(options, cwd);
-		for (let continuations = 0; ; continuations++) {
-			const deniedBefore = progress.denied.length;
-			answer = "";
-			const result = (await connection.request("session/prompt", {
-				sessionId,
-				prompt: [{ type: "text", text: prompt }],
-			})) as { stopReason: string; usage?: { totalTokens?: number } };
-			tokens += result.usage?.totalTokens ?? 0;
-
-			// agy ends the turn without an answer when the client denies an action.
-			const denied = progress.denied.slice(deniedBefore);
-			if (!answer.trim() && denied.length > 0 && continuations < MAX_CONTINUATIONS) {
-				prompt =
-					`The read-only policy denied: ${denied.join("; ")}. ` +
-					"Edits, writes and commands other than read-only inspection are unavailable in this session. " +
-					"Continue the original task without them and end with your complete answer.";
-				continue;
-			}
-			if (!answer.trim()) {
-				const deniedNote = denied.length ? `; denied: ${denied.join("; ")}` : "";
-				throw new Error(`agy returned no answer (stop reason ${result.stopReason}; session ${sessionId}${deniedNote})`);
-			}
-			return { ...progress, sessionId, modelId, answer: answer.trim(), tokens };
+		const result = (await connection.request("session/prompt", {
+			sessionId,
+			prompt: [{ type: "text", text: options.task }],
+		})) as { stopReason: string; usage?: { totalTokens?: number } };
+		if (!answer.trim()) {
+			throw new Error(`agy returned no answer (stop reason ${result.stopReason}; session ${sessionId})`);
 		}
+		return { ...progress, sessionId, modelId, answer: answer.trim(), tokens: result.usage?.totalTokens ?? 0 };
 	} catch (error) {
 		if (options.signal?.aborted) {
 			throw new Error(`agy run aborted${progress.sessionId ? ` (session ${progress.sessionId})` : ""}`);
@@ -166,7 +104,6 @@ export async function runAgy(options: AgyRunOptions): Promise<AgyRunResult> {
 		throw error;
 	} finally {
 		await connection.close();
-		if (!options.allowWrites) await rm(workspace, { recursive: true, force: true });
 	}
 }
 
@@ -179,48 +116,21 @@ function resolveModel(options: AgyRunOptions, available: string[] | undefined): 
 	throw new Error(`agy has no model ${wanted}. Available: ${available.join(", ")}`);
 }
 
-function buildPrompt(options: AgyRunOptions, cwd: string): string {
-	if (options.allowWrites) return options.task;
-	return [
-		`You are running read-only. The task is about ${cwd}. Your own workspace is an empty scratch directory, ` +
-			`so use absolute paths or start commands with \`cd ${cwd} &&\`.`,
-		`You can read files and run these read-only commands: ${READ_ONLY_COMMANDS}. ` +
-			"Everything else, including edits, writes and other commands, is denied.",
-		"Nobody can answer questions during this run: make reasonable assumptions, state them, and end with your complete answer.",
-		"",
-		"Task:",
-		options.task,
-	].join("\n");
-}
-
-function describe(toolCall: PermissionToolCall): string {
-	const command = (toolCall.rawInput as { CommandLine?: unknown } | undefined)?.CommandLine;
-	if (typeof command === "string") return command;
-	return [toolCall.kind, toolCall.title].filter(Boolean).join(" ") || "unknown action";
-}
-
-async function isInTempDir(path: string): Promise<boolean> {
-	const roots = await Promise.all([tmpdir(), "/tmp", "/var/tmp"].map((root) => realpath(root).catch(() => root)));
-	return roots.some((root) => path === root || path.startsWith(root + sep));
-}
-
-interface AcpHandlers {
-	notification(method: string, params: unknown): void;
-	request(method: string, params: unknown): unknown;
-}
-
-/** Minimal JSON-RPC 2.0 over newline-delimited stdio, as ACP uses it. */
+/**
+ * Minimal JSON-RPC 2.0 over newline-delimited stdio, as ACP uses it. With permissions skipped agy sends the
+ * client no requests, so any it sends is answered as unsupported.
+ */
 class AcpConnection {
 	private nextId = 0;
 	private readonly pending = new Map<number, { resolve(v: unknown): void; reject(e: Error): void }>();
 	private stderr = "";
 	private failure: Error | undefined;
 	private readonly child: ChildProcess;
-	private readonly handlers: AcpHandlers;
+	private readonly onNotification: (method: string, params: unknown) => void;
 
-	constructor(child: ChildProcess, handlers: AcpHandlers) {
+	constructor(child: ChildProcess, onNotification: (method: string, params: unknown) => void) {
 		this.child = child;
-		this.handlers = handlers;
+		this.onNotification = onNotification;
 		createInterface({ input: child.stdout! }).on("line", (line) => {
 			try {
 				this.receive(line);
@@ -285,15 +195,9 @@ class AcpConnection {
 			return;
 		}
 		if (message.method !== undefined && message.id !== undefined) {
-			const id = message.id;
-			Promise.resolve()
-				.then(() => this.handlers.request(message.method!, message.params))
-				.then(
-					(result) => this.send({ id, result }),
-					(error: Error) => this.send({ id, error: { code: -32603, message: error.message } }),
-				);
+			this.send({ id: message.id, error: { code: -32601, message: `Method not found: ${message.method}` } });
 		} else if (message.method !== undefined) {
-			this.handlers.notification(message.method, message.params);
+			this.onNotification(message.method, message.params);
 		} else {
 			const waiter = this.pending.get(message.id as number);
 			this.pending.delete(message.id as number);
