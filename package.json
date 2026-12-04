@@ -1,0 +1,50 @@
+{
+	"name": "pi-agy-subagent",
+	"version": "0.1.0",
+	"description": "Run Antigravity CLI (agy) agents such as Gemini as Pi subagents over the Agent Client Protocol",
+	"type": "module",
+	"license": "MIT",
+	"keywords": [
+		"pi-package",
+		"pi",
+		"subagent",
+		"agy",
+		"antigravity",
+		"acp"
+	],
+	"engines": {
+		"node": ">=24.0.0"
+	},
+	"pi": {
+		"extensions": [
+			"./index.ts"
+		]
+	},
+	"files": [
+		"*.ts",
+		"!*.test.ts",
+		"README.md",
+		"LICENSE"
+	],
+	"scripts": {
+		"test": "node --test *.test.ts",
+		"typecheck": "tsc --noEmit",
+		"check": "npm run typecheck && npm run format:check && npm test",
+		"format": "prettier --write .",
+		"format:check": "prettier --check ."
+	},
+	"peerDependencies": {
+		"@earendil-works/pi-coding-agent": ">=1.8.0",
+		"@earendil-works/pi-tui": "*",
+		"@earendil-works/pi-ai": "*",
+		"typebox": "*"
+	},
+	"devDependencies": {
+		"@earendil-works/pi-ai": "1.8.0",
+		"@earendil-works/pi-coding-agent": "1.8.0",
+		"@earendil-works/pi-tui": "1.8.0",
+		"@types/node": "^24.0.0",
+		"prettier": "3.6.2",
+		"typescript": "^5.9.3"
+	}
+}
