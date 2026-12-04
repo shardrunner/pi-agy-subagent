@@ -14,7 +14,6 @@ const SIMPLE = new Set([
 	"echo",
 	"egrep",
 	"fgrep",
-	"file",
 	"grep",
 	"head",
 	"jq",
@@ -62,6 +61,11 @@ const HARMLESS_REDIRECTS = [
 	/(?<=^|[\s;&|])(?:[12]?>|&>)\s*\/dev\/null(?=$|[\s;&|])/g,
 	/(?<=^|[\s;&|])2>&1(?=$|[\s;&|])/g,
 ];
+
+/** The approved commands, for telling the agent. */
+export const READ_ONLY_COMMANDS =
+	`${[...SIMPLE, "cd", "find", "rg", "sort", "uniq"].sort().join(", ")} and git ` +
+	`${[...GIT_READ].join(", ")}, branch --show-current`;
 
 export interface PermissionToolCall {
 	kind?: string;
@@ -116,9 +120,6 @@ function splitCommand(line: string): string[][] | undefined {
 				word += text[i] ?? "";
 			}
 			if (i >= text.length) return undefined;
-		} else if (c === "\\") {
-			if (i + 1 >= text.length) return undefined;
-			word = (word ?? "") + text[++i];
 		} else if (/\s/.test(c) && c !== "\n") {
 			endWord();
 		} else if (c === ";" || c === "\n") {
@@ -127,7 +128,7 @@ function splitCommand(line: string): string[][] | undefined {
 			if (text[i + 1] === c) i++;
 			else if (c === "&") return undefined;
 			if (!endSegment()) return undefined;
-		} else if ("<>()`${}".includes(c)) {
+		} else if ("<>()`${}\\".includes(c)) {
 			return undefined;
 		} else {
 			word = (word ?? "") + c;
@@ -145,13 +146,11 @@ function isReadOnlySegment(words: string[]): boolean {
 		case "cd":
 			return args.length <= 1;
 		case "sort":
-			return !args.some((a) => a.startsWith("--output") || /^-[a-zA-Z]*o/.test(a));
+			return !args.some((a) => /^--(output|compress-program)/.test(a) || /^-[a-zA-Z]*o/.test(a));
 		case "uniq":
 			return args.filter((a) => !a.startsWith("-")).length <= 1;
-		case "tree":
-			return !args.includes("-o");
 		case "rg":
-			return !args.some((a) => a === "--pre" || a.startsWith("--pre="));
+			return !args.some((a) => /^--(pre|hostname-bin)($|=)/.test(a));
 		case "find":
 			return !args.some((a) => FIND_DENY.has(a));
 		case "git":
@@ -176,7 +175,7 @@ function isReadOnlyGit(args: string[]): boolean {
 		(a) =>
 			a.startsWith("--output") ||
 			a === "--ext-diff" ||
-			a === "--open-files-in-pager" ||
+			a.startsWith("--open-files-in-pager") ||
 			(subcommand === "grep" && /^-[a-zA-Z]*O/.test(a)),
 	);
 }

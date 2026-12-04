@@ -19,7 +19,8 @@ Probed with a raw JSON-RPC client against `agy acp`.
   `configOptions` (model, thought_level, mode). `session/set_model` takes a combined id.
 - `session/prompt` returns `{ stopReason, usage }`. Updates: `agent_message_chunk`, `agent_thought_chunk`,
   `tool_call` / `tool_call_update` (with `kind`, `title`, `rawInput`), `usage_update`, `session_info_update`.
-- `session/resume` works from a new process with a different workspace `cwd` and keeps the conversation.
+- `session/resume` works from a new process with a different workspace `cwd` and keeps the conversation, but not
+  the model: a session created with `gemini-4-neon-low` resumed as agy's default `gemini-4-neon-high`.
 - Tool kinds seen: `read` (read_file), `edit` (write_file, edit_file), `execute` (run_command, rawInput.CommandLine).
   The `minimal` agent (user-defined in `~/.gemini/config/agents`) has no list or grep tool: it uses `ls` and `rg`.
 

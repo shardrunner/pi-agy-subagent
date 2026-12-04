@@ -24,7 +24,6 @@ const ask = (method, params) =>
 		waiting.set(id, resolve);
 		send({ id, method, params });
 	});
-let cancel;
 let turns = 0;
 
 async function prompt(sessionId, text) {
@@ -39,8 +38,7 @@ async function prompt(sessionId, text) {
 			title: "File a.txt",
 			status: "in_progress",
 		});
-		await new Promise((resolve) => (cancel = resolve));
-		return { stopReason: "cancelled" };
+		await new Promise(() => {});
 	}
 	if (text.includes("SCENARIO:deny") && turns === 1) {
 		say(sessionId, "Let me look around.");
@@ -74,9 +72,9 @@ async function handle(message) {
 	const { id, method, params } = message;
 	switch (method) {
 		case "initialize":
-			return { protocolVersion: 1, agentCapabilities: { loadSession: true }, authMethods: [] };
+			return { protocolVersion: 1 };
 		case "session/new":
-			return { sessionId: "s1", models: { availableModels: models, currentModelId: models[0].modelId } };
+			return { sessionId: "s1", models: { availableModels: models } };
 		case "session/resume":
 			if (params.sessionId !== "s1") throw Object.assign(new Error("session not found"), { code: -32002 });
 			return {};
@@ -86,9 +84,6 @@ async function handle(message) {
 			return {};
 		case "session/prompt":
 			return prompt(params.sessionId, params.prompt.map((p) => p.text).join(""));
-		case "session/cancel":
-			cancel?.();
-			return undefined;
 		default:
 			throw Object.assign(new Error(`unknown method ${method}`), { code: -32601 });
 	}

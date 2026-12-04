@@ -25,7 +25,8 @@ pi install git:git@github.com:shardrunner/pi-agy-subagent
 | `allowWrites` | `false`                | Let the agent edit files and run any command in `cwd`                         |
 | `resume`      |                        | Session id from an earlier result; continues that conversation                |
 
-On a resumed session, `model` and `thinking` change the model only when given.
+agy does not keep a session's model across processes, so `model` and `thinking` apply on every call:
+pass the same values when resuming.
 A run that ends without an answer fails, naming the session so it can be resumed.
 
 ## Read-only runs
@@ -36,7 +37,7 @@ Read-only runs use that:
 - agy's workspace is an empty scratch directory; `cwd` stays outside it, so every access to it needs approval.
 - Reads and searches are approved. A shell command is approved only if each part of it (split at `;`, `&&`,
   `||`, `|`) is a known read-only program with safe arguments: `ls`, `cat`, `rg`, `find` without
-  `-exec`/`-delete`, `git log/diff/show/...` and similar (see [policy.ts](policy.ts)). Substitutions,
+  `-exec`/`-delete`, `git log/diff/show/...` and similar (see [policy.ts](policy.ts)). Substitutions, backslashes,
   redirections other than to `/dev/null`, and everything else are denied.
 - agy ends its turn after a denial, so the extension tells it what was denied and asks it to continue (up to 3 times).
 - agy runs with its own app data directory, `~/.gemini/antigravity-pi`, so allow rules from your normal agy
@@ -44,7 +45,7 @@ Read-only runs use that:
 - agy writes to temp directories without asking, so read-only runs refuse a `cwd` under `/tmp`, `/var/tmp`
   or `$TMPDIR`.
 
-Read-only means no changes, not confidentiality: the agent may read any file and use the web.
+Read-only means no changes, not confidentiality: the agent may read any file.
 
 To open a session in agy itself: `agy --app-data-dir antigravity-pi --conversation <session id>`.
 

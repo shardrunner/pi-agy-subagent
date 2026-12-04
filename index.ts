@@ -6,12 +6,11 @@ import {
 	truncateHead,
 	type ExtensionAPI,
 } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
 import { mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { Type } from "typebox";
-import { DEFAULT_MODEL, DEFAULT_THINKING, runAgy, THINKING_LEVELS, type AgyUsage } from "./agy.ts";
+import { DEFAULT_MODEL, DEFAULT_THINKING, runAgy, THINKING_LEVELS, type AgyProgress } from "./agy.ts";
 
 const Params = Type.Object({
 	task: Type.String({ minLength: 1, description: "Complete, self-contained instructions for the agy agent" }),
@@ -20,7 +19,7 @@ const Params = Type.Object({
 	),
 	model: Type.Optional(
 		Type.String({
-			description: `agy model family such as gemini-4-neon, gemini-4-hydrogen or gemini-4-carbon. Default for new sessions: ${DEFAULT_MODEL}`,
+			description: `agy model family such as gemini-4-neon, gemini-4-hydrogen or gemini-4-carbon. Default: ${DEFAULT_MODEL}. Applies to resumed sessions too`,
 		}),
 	),
 	thinking: Type.Optional(StringEnum(THINKING_LEVELS, { description: `Default: ${DEFAULT_THINKING}` })),
@@ -33,16 +32,9 @@ const Params = Type.Object({
 	resume: Type.Optional(Type.String({ description: "Session id from an earlier agy_subagent result to continue" })),
 });
 
-interface Details {
-	sessionId?: string;
-	modelId?: string;
+interface Details extends AgyProgress {
 	readOnly: boolean;
-	toolCalls: number;
-	lastTool?: string;
-	denied: string[];
-	done: boolean;
-	durationMs?: number;
-	usage?: AgyUsage;
+	tokens?: number;
 	fullOutputPath?: string;
 }
 
@@ -54,7 +46,8 @@ export default function (pi: ExtensionAPI) {
 			"Run a task with an Antigravity CLI (agy) agent, such as Gemini, over the Agent Client Protocol and return its final answer. " +
 			"Read-only by default: the agent may read files and run read-only commands (ls, cat, rg, find, git log/diff/show, ...); " +
 			"edits, writes and other commands are denied. The agent sees nothing of this conversation, so give it all context. " +
-			"The result ends with the agy session id; pass it as resume to continue that conversation, for example to challenge a finding. " +
+			"The result ends with the agy session id; pass it as resume to continue that conversation, for example to challenge a finding, " +
+			"with the same model and thinking, since agy does not keep them across calls. " +
 			"Runs have no time limit; long reviews can take 10 to 20 minutes.",
 		promptSnippet: "Delegate a task to an Antigravity CLI (agy) agent such as Gemini, read-only by default",
 		parameters: Params,
@@ -68,17 +61,18 @@ export default function (pi: ExtensionAPI) {
 				model: params.model,
 				thinking: params.thinking as string | undefined,
 				agent: params.agent,
-				allowWrites: !readOnly,
+				allowWrites: params.allowWrites ?? false,
 				resume: params.resume,
 				signal,
 				onProgress: (p) =>
 					onUpdate?.({
 						content: [{ type: "text", text: progressLine(p.toolCalls, p.lastTool, p.denied.length) }],
-						details: { ...p, readOnly, done: false },
+						details: { ...p, readOnly },
 					}),
 			});
 
-			const details: Details = { ...result, readOnly, done: true };
+			const { answer: _, ...rest } = result;
+			const details: Details = { ...rest, readOnly };
 			let text = result.answer;
 			const truncation = truncateHead(text, { maxLines: DEFAULT_MAX_LINES, maxBytes: DEFAULT_MAX_BYTES });
 			if (truncation.truncated) {
@@ -93,37 +87,6 @@ export default function (pi: ExtensionAPI) {
 			text += `\n\n[${summary(details)}${denied}]`;
 			return { content: [{ type: "text", text }], details };
 		},
-
-		renderCall(args, theme, context) {
-			const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
-			const model = `${args.model ?? (args.resume ? "" : DEFAULT_MODEL)}${args.thinking || !args.resume ? `-${args.thinking ?? DEFAULT_THINKING}` : ""}`;
-			let line = theme.fg("toolTitle", theme.bold("agy ")) + theme.fg("accent", model || "resumed model");
-			line += args.allowWrites ? theme.fg("warning", " writes") : theme.fg("muted", " read-only");
-			if (args.resume) line += theme.fg("dim", ` resume ${args.resume}`);
-			const task = (args.task ?? "").split("\n").find((l) => l.trim()) ?? "";
-			text.setText(`${line}\n${theme.fg("dim", task.length > 120 ? `${task.slice(0, 117)}...` : task)}`);
-			return text;
-		},
-
-		renderResult(result, { expanded, isPartial }, theme, context) {
-			const text = (context.lastComponent as Text | undefined) ?? new Text("", 0, 0);
-			const details = result.details as Details | undefined;
-			const body = result.content.find((c) => c.type === "text")?.text ?? "";
-			if (isPartial || !details?.done) {
-				text.setText(theme.fg("muted", body));
-				return text;
-			}
-			const head = theme.fg(details.denied.length ? "warning" : "success", summary(details));
-			const answer = body.replace(/\n\n\[[^\n]*\]$/, "");
-			const lines = answer.split("\n");
-			if (expanded || lines.length <= 8) {
-				text.setText(`${head}\n${answer}`);
-			} else {
-				const more = context.keyHint("app.tools.expand", `to show ${lines.length - 8} more lines`);
-				text.setText(`${head}\n${lines.slice(0, 8).join("\n")}\n${theme.fg("dim", "... ")}${more}`);
-			}
-			return text;
-		},
 	});
 }
 
@@ -135,14 +98,11 @@ function progressLine(toolCalls: number, lastTool: string | undefined, denied: n
 }
 
 function summary(d: Details): string {
-	const seconds = Math.round((d.durationMs ?? 0) / 1000);
-	const parts = [
+	return [
 		`agy session ${d.sessionId}`,
-		d.modelId ?? "resumed model",
+		d.modelId,
 		d.readOnly ? "read-only" : "writes allowed",
-		`${Math.floor(seconds / 60)}m ${seconds % 60}s`,
 		`${d.toolCalls} tool calls`,
-	];
-	if (d.usage?.totalTokens) parts.push(`${d.usage.totalTokens} tokens`);
-	return parts.join(" · ");
+		`${d.tokens} tokens`,
+	].join(" · ");
 }

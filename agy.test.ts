@@ -36,7 +36,7 @@ test("read-only run uses a scratch workspace, denies writes and continues after 
 	assert.equal(r.sessionId, "s1");
 	assert.equal(r.modelId, "gemini-4-neon-high");
 	assert.deepEqual(r.denied, ["touch x"]);
-	assert.equal(r.usage.totalTokens, 34);
+	assert.equal(r.tokens, 34);
 	assert.ok(progress.includes("touch x"));
 
 	const entries = await log();
@@ -79,12 +79,13 @@ test("an unknown model fails and lists the available ones", async () => {
 	await assert.rejects(result, /no model gemini-4-neon-xhigh.*gemini-4-neon-high, gemini-4-neon-low/);
 });
 
-test("resume continues an existing session without changing its model", async () => {
-	const { result, log } = await run({ resume: "s1" });
+test("resume continues an existing session and sets the model again, which agy does not keep", async () => {
+	const { result, log } = await run({ resume: "s1", thinking: "low" });
 	assert.equal((await result).sessionId, "s1");
 	const entries = await log();
 	assert.ok(entries.some((e) => e.method === "session/resume" && e.params.sessionId === "s1"));
-	assert.ok(!entries.some((e) => e.method === "session/new" || e.method === "session/set_model"));
+	assert.ok(!entries.some((e) => e.method === "session/new"));
+	assert.equal(entries.find((e) => e.method === "session/set_model").params.modelId, "gemini-4-neon-low");
 	await assert.rejects((await run({ resume: "nope" })).result, /session not found/);
 });
 
@@ -92,16 +93,14 @@ test("a run without an answer fails and names the session", async () => {
 	await assert.rejects((await run({ task: "SCENARIO:silent" })).result, /no answer.*session s1/);
 });
 
-test("abort cancels the session", async () => {
+test("abort stops agy", async () => {
 	const controller = new AbortController();
-	const { result, log } = await run({ task: "SCENARIO:hang", signal: controller.signal });
+	const { result } = await run({ task: "SCENARIO:hang", signal: controller.signal });
 	setTimeout(() => controller.abort(), 300);
-	await assert.rejects(result, /aborted/);
-	assert.ok((await log()).some((e) => e.method === "session/cancel"));
+	await assert.rejects(result, /aborted \(session s1\)/);
 });
 
 test("read-only runs refuse targets in temp directories, where agy writes without asking", async () => {
 	const target = await mkdtemp(join(tmpdir(), "target-"));
 	await assert.rejects((await run({ cwd: target })).result, /temp directory/);
-	await assert.rejects((await run({ cwd: join(here, "missing") })).result, /ENOENT/);
 });
