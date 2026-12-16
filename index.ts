@@ -36,11 +36,12 @@ export default function (pi: ExtensionAPI) {
 		label: "agy subagent",
 		description:
 			"Run a task with an Antigravity CLI (agy) agent, such as Gemini, and return its final answer. " +
+			"Use this tool, not subagent, for the Gemini models neon, hydrogen and carbon (gemini-4-neon, gemini-4-hydrogen, gemini-4-carbon). " +
 			"The agent sees nothing of this conversation, so give it all context. agy's permission prompts are skipped: " +
 			"the agent can edit files and run commands, so state constraints such as read-only in the task. " +
 			"The result ends with the agy session id; pass it as resume, with the same model and thinking, to continue the conversation. " +
 			"Runs have no time limit.",
-		promptSnippet: "Delegate a task to an Antigravity CLI (agy) agent such as Gemini",
+		promptSnippet: "Delegate a task to an Antigravity CLI (agy) agent such as Gemini (neon, hydrogen, carbon)",
 		parameters: Params,
 
 		async execute(_toolCallId, params, signal, onUpdate, ctx) {
