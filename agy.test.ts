@@ -26,7 +26,7 @@ async function run(options: Partial<AgyRunOptions>) {
 }
 
 test("runs agy in cwd without permission prompts and returns the text after the last tool call", async () => {
-	const { result, log } = await run({ agent: "minimal" });
+	const { result, log } = await run({});
 	const r = await result;
 	assert.equal(r.answer, "final answer");
 	assert.equal(r.sessionId, "s1");
@@ -34,12 +34,12 @@ test("runs agy in cwd without permission prompts and returns the text after the 
 	assert.equal(r.tokens, 17);
 	const entries = await log();
 	assert.equal(entries[0].cwd, here);
-	assert.deepEqual(entries[0].argv.slice(-4), ["acp", "--dangerously-skip-permissions", "--agent", "minimal"]);
+	assert.deepEqual(entries[0].argv.slice(-2), ["acp", "--dangerously-skip-permissions"]);
 	assert.equal(entries.find((e) => e.method === "session/new").params.cwd, here);
 });
 
 test("model and thinking select the combined agy model id", async () => {
-	const { result, log } = await run({ model: "gemini-4-hydrogen", thinking: "high" });
+	const { result, log } = await run({ model: "hydrogen", thinking: "high" });
 	assert.equal((await result).modelId, "gemini-4-hydrogen-high");
 	const setModel = (await log()).find((e) => e.method === "session/set_model");
 	assert.deepEqual(setModel.params, { sessionId: "s1", modelId: "gemini-4-hydrogen-high" });

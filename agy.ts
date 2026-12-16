@@ -5,17 +5,16 @@ import { realpath } from "node:fs/promises";
 import { createInterface } from "node:readline";
 
 export const THINKING_LEVELS = ["low", "medium", "high", "xhigh"] as const;
-export const DEFAULT_MODEL = "gemini-4-neon";
+export const MODELS = ["neon", "hydrogen", "carbon"] as const;
+export const DEFAULT_MODEL = "neon";
 export const DEFAULT_THINKING = "high";
 
 export interface AgyRunOptions {
 	task: string;
 	cwd: string;
-	/** Model family such as gemini-4-neon. agy does not keep a session's model across processes, so it applies to resumes too. */
+	/** One of MODELS, run as agy model gemini-4-<model>. agy does not keep a session's model across processes, so it applies to resumes too. */
 	model?: string;
 	thinking?: string;
-	/** agy agent name, see `agy agents`. */
-	agent?: string;
 	/** Session id of an earlier run to continue. */
 	resume?: string;
 	signal?: AbortSignal;
@@ -46,7 +45,6 @@ export async function runAgy(options: AgyRunOptions): Promise<AgyRunResult> {
 
 	const [command = "agy", ...prefix] = options.command ?? ["agy"];
 	const args = [...prefix, "acp", "--dangerously-skip-permissions"];
-	if (options.agent) args.push("--agent", options.agent);
 	const child = spawn(command, args, { cwd, stdio: ["pipe", "pipe", "pipe"], signal: options.signal });
 	const connection = new AcpConnection(child, (method, params) => {
 		if (method !== "session/update") return;
@@ -108,7 +106,7 @@ export async function runAgy(options: AgyRunOptions): Promise<AgyRunResult> {
 }
 
 function resolveModel(options: AgyRunOptions, available: string[] | undefined): string {
-	const family = options.model ?? DEFAULT_MODEL;
+	const family = `gemini-4-${options.model ?? DEFAULT_MODEL}`;
 	const wanted = `${family}-${options.thinking ?? DEFAULT_THINKING}`;
 	if (!available || available.includes(wanted)) return wanted;
 	// Some models, such as the orchestrators, have no thinking levels.

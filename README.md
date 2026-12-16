@@ -18,15 +18,14 @@ pi install git:git@github.com:shardrunner/pi-agy-subagent
 | ---------- | ---------------------- | --------------------------------------------------------------------- |
 | `task`     | required               | Self-contained instructions; the agent sees nothing of the Pi session |
 | `cwd`      | Pi's working directory | Working directory of the agent                                        |
-| `model`    | `gemini-4-neon`        | agy model family (`gemini-4-hydrogen`, `gemini-4-carbon`, ...)        |
+| `model`    | `neon`                 | `neon`, `hydrogen` or `carbon`, run as agy model `gemini-4-<model>`   |
 | `thinking` | `high`                 | `low`, `medium`, `high` or `xhigh`                                    |
-| `agent`    | agy's default          | agy agent, see `agy agents`                                           |
 | `resume`   |                        | Session id from an earlier result; continues that conversation        |
 
 - agy runs with `--dangerously-skip-permissions`: the agent can edit files and run commands. Put constraints such
   as "stay read-only" in the task.
-- agy does not keep a session's model across processes, so `model` and `thinking` apply on every call: pass the
-  same values when resuming.
+- agy does not keep a session's model across processes, so a resume reuses the `model` and `thinking` of the
+  session's latest run on the current Pi branch, unless given. Sessions not started from this branch get the defaults.
 - A run that ends without an answer fails, naming the session so it can be resumed.
 - To open a session in agy itself: `agy --conversation <session id>`.
 
