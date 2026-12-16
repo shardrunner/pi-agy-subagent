@@ -18,7 +18,7 @@ const Params = Type.Object({
 		minLength: 1,
 		description: "Complete instructions; the agent sees nothing of this conversation",
 	}),
-	cwd: Type.Optional(Type.String()),
+	cwd: Type.Optional(Type.String({ description: "Default: current working directory" })),
 	model: Type.Optional(StringEnum(MODELS, { description: `Default: ${DEFAULT_MODEL}` })),
 	thinking: Type.Optional(StringEnum(THINKING_LEVELS, { description: `Default: ${DEFAULT_THINKING}` })),
 	resume: Type.Optional(Type.String({ description: "Session id from an earlier result" })),
