@@ -1,19 +1,102 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import test from "node:test";
-import type { SessionEntry } from "@earendil-works/pi-coding-agent";
-import { resumeSettings } from "./index.ts";
+import { fileURLToPath } from "node:url";
+import { fauxAssistantMessage, fauxProvider, InMemoryCredentialStore, type JsonObject } from "@earendil-works/pi-ai";
+import {
+	createAgentSession,
+	createCodemodeExtension,
+	DefaultResourceLoader,
+	ModelRuntime,
+	SessionManager,
+	SettingsManager,
+} from "@earendil-works/pi-coding-agent";
+import register from "./index.ts";
 
-const result = (toolName: string, details: object) =>
-	({ type: "message", message: { role: "toolResult", toolName, details } }) as unknown as SessionEntry;
+const here = dirname(fileURLToPath(import.meta.url));
 
-test("resume reuses model and thinking of the latest run of that session on the branch", () => {
-	const branch = [
-		result("agy_subagent", { sessionId: "s1", model: "carbon", thinking: "low" }),
-		result("agy_subagent", { sessionId: "s2", model: "neon" }),
-		result("agy_subagent", { sessionId: "s1", model: "hydrogen", thinking: "xhigh" }),
-		result("other_tool", { sessionId: "s1", model: "carbon" }),
-	];
-	assert.deepEqual(resumeSettings(branch, "s1"), { model: "hydrogen", thinking: "xhigh" });
-	assert.deepEqual(resumeSettings(branch, "s2"), { model: "neon", thinking: undefined });
-	assert.deepEqual(resumeSettings(branch, "unknown"), {});
-});
+test(
+	"a session started from a codemode script can be resumed by id with its model and thinking",
+	{ timeout: 30_000 },
+	async () => {
+		const root = mkdtempSync(join(tmpdir(), "agy-codemode-"));
+		const oldDir = process.env.PI_CODING_AGENT_DIR;
+		process.env.PI_CODING_AGENT_DIR = root;
+		process.env.FAKE_AGY_LOG = join(root, "agy.jsonl");
+		try {
+			const modelRuntime = await ModelRuntime.create({
+				credentials: new InMemoryCredentialStore(),
+				modelsPath: null,
+				modelsStorePath: join(root, "models-store.json"),
+				allowModelNetwork: false,
+				refreshOnCreate: false,
+			});
+			const faux = fauxProvider({ provider: "agy-test", tokensPerSecond: Infinity });
+			modelRuntime.registerNativeProvider(faux.provider);
+			const settingsManager = SettingsManager.inMemory({ defaultTools: ["codemode"], compaction: { enabled: false } });
+			const loader = new DefaultResourceLoader({
+				cwd: root,
+				agentDir: root,
+				settingsManager,
+				noExtensions: true,
+				noSkills: true,
+				extensionFactories: [
+					(pi) => register(pi, [process.execPath, join(here, "test", "fake-agy.mjs")]),
+					createCodemodeExtension(),
+				],
+			});
+			await loader.reload();
+			const { session } = await createAgentSession({
+				cwd: root,
+				agentDir: root,
+				modelRuntime,
+				model: faux.getModel(),
+				settingsManager,
+				resourceLoader: loader,
+				sessionManager: SessionManager.inMemory(root),
+			});
+			try {
+				await session.bindExtensions({});
+				const call = (id: string, name: string, args: JsonObject) =>
+					fauxAssistantMessage([{ type: "toolCall", id, name, arguments: args }]);
+				const toolResultText = (id: string): string => {
+					const message = session.messages.find((m) => m.role === "toolResult" && m.toolCallId === id);
+					assert.ok(message && message.role === "toolResult", id);
+					return JSON.stringify(message.content);
+				};
+				const script = `await tools.agy_subagent({ task: "review", model: "hydrogen", thinking: "high" }); return "filtered";`;
+				faux.setResponses([
+					call("script", "codemode", { code: script }),
+					(context) => {
+						// The model reads the id from the codemode result, as it would after a filtering script.
+						const id = /\[agy sessions: (\w+)\]/.exec(JSON.stringify(context.messages))![1];
+						return call("resume", "agy_subagent", { task: "again", resume: id });
+					},
+					fauxAssistantMessage("done"),
+				]);
+				await session.prompt("Run agy from a script");
+				const scriptResult = toolResultText("script");
+				assert.match(scriptResult, /filtered/);
+				assert.doesNotMatch(scriptResult, /final answer/);
+				assert.match(scriptResult, /\[agy sessions: s1\]/);
+				// A direct call already names its session; it gets no second one.
+				assert.equal(toolResultText("resume").match(/s1/g)!.length, 1);
+				const setModels = readFileSync(process.env.FAKE_AGY_LOG, "utf8")
+					.trim()
+					.split("\n")
+					.map((line) => JSON.parse(line))
+					.filter((entry) => entry.method === "session/set_model")
+					.map((entry) => entry.params.modelId);
+				assert.deepEqual(setModels, ["gemini-4-hydrogen-high", "gemini-4-hydrogen-high"]);
+			} finally {
+				session.dispose();
+			}
+		} finally {
+			if (oldDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+			else process.env.PI_CODING_AGENT_DIR = oldDir;
+			rmSync(root, { recursive: true, force: true });
+		}
+	},
+);

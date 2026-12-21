@@ -25,7 +25,11 @@ pi install git:git@github.com:shardrunner/pi-agy-subagent
 - agy runs with `--dangerously-skip-permissions`: the agent can edit files and run commands. Put constraints such
   as "stay read-only" in the task.
 - agy does not keep a session's model across processes, so a resume reuses the `model` and `thinking` of the
-  session's latest run on the current Pi branch, unless given. Sessions not started from this branch get the defaults.
+  session's latest run on the current Pi branch, unless given. Each run records them in an `agy-session` custom
+  entry, which the model never sees. Sessions not started from this branch get the defaults.
+- When a codemode script or another tool calls `agy_subagent`, the result of that call ends with
+  `[agy sessions: <id>]` for every session id it does not already show, so the session can be resumed even when the
+  script returns none of its output.
 - A run that ends without an answer fails, naming the session so it can be resumed.
 - To open a session in agy itself: `agy --conversation <session id>`.
 

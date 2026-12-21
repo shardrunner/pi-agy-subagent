@@ -31,18 +31,51 @@ interface Details extends AgyProgress {
 	fullOutputPath?: string;
 }
 
+/** Custom entry recording each run's settings. Calls from codemode scripts leave no tool result in the transcript. */
+const SESSION_ENTRY = "agy-session";
+
+interface SessionRecord {
+	sessionId: string;
+	model?: string;
+	thinking?: string;
+}
+
 /** Model and thinking of the latest run of an agy session on this branch, which a resume reuses. */
-export function resumeSettings(branch: SessionEntry[], sessionId: string): { model?: string; thinking?: string } {
+function resumeSettings(branch: SessionEntry[], sessionId: string): { model?: string; thinking?: string } {
 	for (const entry of branch.toReversed()) {
-		if (entry.type !== "message" || entry.message.role !== "toolResult") continue;
-		if (entry.message.toolName !== "agy_subagent") continue;
-		const details = entry.message.details as Details | undefined;
-		if (details?.sessionId === sessionId) return { model: details.model, thinking: details.thinking };
+		if (entry.type !== "custom" || entry.customType !== SESSION_ENTRY) continue;
+		const record = entry.data as SessionRecord;
+		if (record.sessionId === sessionId) return { model: record.model, thinking: record.thinking };
 	}
 	return {};
 }
 
-export default function (pi: ExtensionAPI) {
+/** @param command Command that runs agy; tests substitute a fake. */
+export default function (pi: ExtensionAPI, command?: string[]) {
+	// A tool such as codemode reports only what its script returns, so the ids of sessions run
+	// inside it are collected here, by calling tool, and appended to the top-level result.
+	const nestedIds = new Map<string, string[]>();
+	pi.on("tool_result", (event) => {
+		const ids = nestedIds.get(event.toolCallId) ?? [];
+		nestedIds.delete(event.toolCallId);
+		if (event.parentToolCallId !== undefined) {
+			const id = event.toolName === "agy_subagent" ? (event.details as Details | undefined)?.sessionId : undefined;
+			if (id !== undefined) ids.push(id);
+			if (ids.length > 0)
+				nestedIds.set(event.parentToolCallId, [...(nestedIds.get(event.parentToolCallId) ?? []), ...ids]);
+			return;
+		}
+		const shown = JSON.stringify(event.content);
+		const missing = [...new Set(ids)].filter((id) => !shown.includes(id));
+		if (missing.length === 0) return;
+		return { content: [...event.content, { type: "text", text: `[agy sessions: ${missing.join(", ")}]` }] };
+	});
+	// A top-level call that is aborted gets no tool_result.
+	pi.on("tool_execution_end", (event) => {
+		if (event.parentToolCallId === undefined) nestedIds.delete(event.toolCallId);
+	});
+	pi.on("session_shutdown", () => nestedIds.clear());
+
 	pi.registerTool({
 		name: "agy_subagent",
 		label: "agy subagent",
@@ -64,6 +97,7 @@ export default function (pi: ExtensionAPI) {
 				thinking,
 				resume: params.resume,
 				signal,
+				command,
 				onProgress: (p) =>
 					onUpdate?.({
 						content: [{ type: "text", text: `agy running · ${p.toolCalls} tool calls · ${p.lastTool ?? ""}` }],
@@ -71,6 +105,7 @@ export default function (pi: ExtensionAPI) {
 					}),
 			});
 
+			pi.appendEntry<SessionRecord>(SESSION_ENTRY, { sessionId: result.sessionId, model, thinking });
 			const { answer, ...rest } = result;
 			const details: Details = { ...rest, model, thinking };
 			let text = answer;
