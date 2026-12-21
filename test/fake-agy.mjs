@@ -6,7 +6,9 @@ import { createInterface } from "node:readline";
 const log = (entry) => appendFileSync(process.env.FAKE_AGY_LOG, JSON.stringify(entry) + "\n");
 log({ argv: process.argv.slice(2), cwd: process.cwd() });
 
-const models = ["gemini-4-neon-high", "gemini-4-neon-low", "gemini-4-hydrogen-high"].map((modelId) => ({ modelId }));
+const models = ["gemini-4-neon-high", "gemini-4-neon-low", "gemini-4-hydrogen-high", "gemini-4-hydrogen-low"].map(
+	(modelId) => ({ modelId }),
+);
 const send = (message) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
 const update = (sessionId, update) => send({ method: "session/update", params: { sessionId, update } });
 

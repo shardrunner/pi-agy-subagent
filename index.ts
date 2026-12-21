@@ -25,8 +25,6 @@ const Params = Type.Object({
 });
 
 interface Details extends AgyProgress {
-	model?: string;
-	thinking?: string;
 	tokens?: number;
 	fullOutputPath?: string;
 }
@@ -70,10 +68,6 @@ export default function (pi: ExtensionAPI, command?: string[]) {
 		if (missing.length === 0) return;
 		return { content: [...event.content, { type: "text", text: `[agy sessions: ${missing.join(", ")}]` }] };
 	});
-	// A top-level call that is aborted gets no tool_result.
-	pi.on("tool_execution_end", (event) => {
-		if (event.parentToolCallId === undefined) nestedIds.delete(event.toolCallId);
-	});
 	pi.on("session_shutdown", () => nestedIds.clear());
 
 	pi.registerTool({
@@ -107,7 +101,7 @@ export default function (pi: ExtensionAPI, command?: string[]) {
 
 			pi.appendEntry<SessionRecord>(SESSION_ENTRY, { sessionId: result.sessionId, model, thinking });
 			const { answer, ...rest } = result;
-			const details: Details = { ...rest, model, thinking };
+			const details: Details = rest;
 			let text = answer;
 			const truncation = truncateHead(text, { maxLines: DEFAULT_MAX_LINES, maxBytes: DEFAULT_MAX_BYTES });
 			if (truncation.truncated) {

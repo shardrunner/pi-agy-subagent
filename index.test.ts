@@ -66,13 +66,15 @@ test(
 					assert.ok(message && message.role === "toolResult", id);
 					return JSON.stringify(message.content);
 				};
-				const script = `await tools.agy_subagent({ task: "review", model: "hydrogen", thinking: "high" }); return "filtered";`;
+				const script = `await tools.agy_subagent({ task: "review", model: "hydrogen", thinking: "low" }); return "filtered";`;
 				faux.setResponses([
 					call("script", "codemode", { code: script }),
 					(context) => {
 						// The model reads the id from the codemode result, as it would after a filtering script.
 						const id = /\[agy sessions: (\w+)\]/.exec(JSON.stringify(context.messages))![1];
-						return call("resume", "agy_subagent", { task: "again", resume: id });
+						return call("resume", "codemode", {
+							code: `return await tools.agy_subagent({ task: "again", resume: "${id}" });`,
+						});
 					},
 					fauxAssistantMessage("done"),
 				]);
@@ -81,15 +83,17 @@ test(
 				assert.match(scriptResult, /filtered/);
 				assert.doesNotMatch(scriptResult, /final answer/);
 				assert.match(scriptResult, /\[agy sessions: s1\]/);
-				// A direct call already names its session; it gets no second one.
-				assert.equal(toolResultText("resume").match(/s1/g)!.length, 1);
+				// A script that returns the agent's text already shows its session; it gets no second one.
+				const resumeResult = toolResultText("resume");
+				assert.match(resumeResult, /final answer/);
+				assert.doesNotMatch(resumeResult, /agy sessions:/);
 				const setModels = readFileSync(process.env.FAKE_AGY_LOG, "utf8")
 					.trim()
 					.split("\n")
 					.map((line) => JSON.parse(line))
 					.filter((entry) => entry.method === "session/set_model")
 					.map((entry) => entry.params.modelId);
-				assert.deepEqual(setModels, ["gemini-4-hydrogen-high", "gemini-4-hydrogen-high"]);
+				assert.deepEqual(setModels, ["gemini-4-hydrogen-low", "gemini-4-hydrogen-low"]);
 			} finally {
 				session.dispose();
 			}
