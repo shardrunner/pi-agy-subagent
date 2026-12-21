@@ -30,7 +30,7 @@ pi install git:git@github.com:shardrunner/pi-agy-subagent
 - When a codemode script or another tool calls `agy_subagent`, the result of that call ends with
   `[agy sessions: <id>]` for every session id it does not already show, so the session can be resumed even when the
   script returns none of its output.
-- A run that ends without an answer fails, naming the session so it can be resumed.
+- A run that fails after its session exists, for example without an answer, names the session so it can be resumed.
 - To open a session in agy itself: `agy --conversation <session id>`.
 
 ## Development

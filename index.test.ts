@@ -6,6 +6,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { fauxAssistantMessage, fauxProvider, InMemoryCredentialStore, type JsonObject } from "@earendil-works/pi-ai";
 import {
+	type SessionEntry,
 	createAgentSession,
 	createCodemodeExtension,
 	DefaultResourceLoader,
@@ -13,9 +14,22 @@ import {
 	SessionManager,
 	SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import register from "./index.ts";
+import register, { resumeSettings } from "./index.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+test("resume reuses model and thinking of the latest run of that session on the branch", () => {
+	const record = (data: object) => ({ type: "custom", customType: "agy-session", data }) as unknown as SessionEntry;
+	const branch = [
+		record({ sessionId: "s1", model: "carbon", thinking: "low" }),
+		record({ sessionId: "s2", model: "neon" }),
+		record({ sessionId: "s1", model: "hydrogen", thinking: "xhigh" }),
+		{ type: "custom", customType: "other", data: { sessionId: "s1", model: "carbon" } } as unknown as SessionEntry,
+	];
+	assert.deepEqual(resumeSettings(branch, "s1"), { model: "hydrogen", thinking: "xhigh" });
+	assert.deepEqual(resumeSettings(branch, "s2"), { model: "neon", thinking: undefined });
+	assert.deepEqual(resumeSettings(branch, "unknown"), {});
+});
 
 test(
 	"a failed session started from a codemode script can be resumed by id with its model and thinking",

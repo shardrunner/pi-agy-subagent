@@ -16,6 +16,7 @@ async function prompt(sessionId, text) {
 	const usage = { totalTokens: 17 };
 	if (text.includes("SCENARIO:silent")) return { stopReason: "end_turn", usage };
 	if (text.includes("SCENARIO:hang")) await new Promise(() => {});
+	if (text.includes("SCENARIO:error")) throw new Error("boom");
 	update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Let me look." } });
 	update(sessionId, { sessionUpdate: "tool_call", toolCallId: "t1", kind: "read", title: "File a.txt" });
 	update(sessionId, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "final " } });

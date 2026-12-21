@@ -96,9 +96,10 @@ export async function runAgy(options: AgyRunOptions): Promise<AgyRunResult> {
 		}
 		return { ...progress, sessionId, modelId, answer: answer.trim(), tokens: result.usage?.totalTokens ?? 0 };
 	} catch (error) {
-		if (options.signal?.aborted) {
-			throw new Error(`agy run aborted${progress.sessionId ? ` (session ${progress.sessionId})` : ""}`);
-		}
+		// Every failure after the session exists names it, so the session can be resumed.
+		const session = progress.sessionId ? ` (session ${progress.sessionId})` : "";
+		if (options.signal?.aborted) throw new Error(`agy run aborted${session}`);
+		if (session && error instanceof Error && !error.message.includes(progress.sessionId!)) error.message += session;
 		throw error;
 	} finally {
 		await connection.close();

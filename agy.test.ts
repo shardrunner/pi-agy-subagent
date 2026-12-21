@@ -60,6 +60,10 @@ test("a run without an answer fails and names the session", async () => {
 	await assert.rejects((await run({ task: "SCENARIO:silent" })).result, /no answer.*session s1/);
 });
 
+test("a failure after the session exists names the session", async () => {
+	await assert.rejects((await run({ task: "SCENARIO:error" })).result, /boom.*\(session s1\)$/);
+});
+
 test("abort stops agy", async () => {
 	const controller = new AbortController();
 	const { result } = await run({ task: "SCENARIO:hang", signal: controller.signal });

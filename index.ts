@@ -39,7 +39,7 @@ interface SessionRecord {
 }
 
 /** Model and thinking of the latest run of an agy session on this branch, which a resume reuses. */
-function resumeSettings(branch: SessionEntry[], sessionId: string): { model?: string; thinking?: string } {
+export function resumeSettings(branch: SessionEntry[], sessionId: string): { model?: string; thinking?: string } {
 	for (const entry of branch.toReversed()) {
 		if (entry.type !== "custom" || entry.customType !== SESSION_ENTRY) continue;
 		const record = entry.data as SessionRecord;
