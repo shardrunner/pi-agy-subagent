@@ -63,7 +63,10 @@ export default function (pi: ExtensionAPI, command?: string[]) {
 				nestedIds.set(event.parentToolCallId, [...(nestedIds.get(event.parentToolCallId) ?? []), ...ids]);
 			return;
 		}
-		const shown = JSON.stringify(event.content);
+		if (ids.length === 0) return;
+		// The model already knows ids it wrote into the call or that the result shows.
+		const text = event.content.map((block) => (block.type === "text" ? block.text : ""));
+		const shown = [JSON.stringify(event.input), ...text].join("\n");
 		const missing = [...new Set(ids)].filter((id) => !shown.includes(id));
 		if (missing.length === 0) return;
 		return { content: [...event.content, { type: "text", text: `[agy sessions: ${missing.join(", ")}]` }] };
@@ -84,22 +87,36 @@ export default function (pi: ExtensionAPI, command?: string[]) {
 			const previous = params.resume ? resumeSettings(ctx.sessionManager.getBranch(), params.resume) : {};
 			const model = (params.model as string | undefined) ?? previous.model;
 			const thinking = (params.thinking as string | undefined) ?? previous.thinking;
-			const result = await runAgy({
-				task: params.task,
-				cwd: resolve(ctx.cwd, (params.cwd ?? ctx.cwd).replace(/^@/, "")),
-				model,
-				thinking,
-				resume: params.resume,
-				signal,
-				command,
-				onProgress: (p) =>
-					onUpdate?.({
-						content: [{ type: "text", text: `agy running · ${p.toolCalls} tool calls · ${p.lastTool ?? ""}` }],
-						details: p,
-					}),
-			});
+			let progress: AgyProgress | undefined;
+			let result;
+			try {
+				result = await runAgy({
+					task: params.task,
+					cwd: resolve(ctx.cwd, (params.cwd ?? ctx.cwd).replace(/^@/, "")),
+					model,
+					thinking,
+					resume: params.resume,
+					signal,
+					command,
+					onProgress: (p) => {
+						// Record the settings once the session exists, so a run that fails later can be resumed with them.
+						if (progress?.sessionId === undefined && p.sessionId !== undefined) {
+							pi.appendEntry<SessionRecord>(SESSION_ENTRY, { sessionId: p.sessionId, model, thinking });
+						}
+						progress = p;
+						onUpdate?.({
+							content: [{ type: "text", text: `agy running · ${p.toolCalls} tool calls · ${p.lastTool ?? ""}` }],
+							details: p,
+						});
+					},
+				});
+			} catch (error) {
+				if (progress?.sessionId === undefined) throw error;
+				// A thrown error would lose the details, and with them the session id of a nested call.
+				const text = error instanceof Error ? error.message : String(error);
+				return { content: [{ type: "text", text }], details: progress, isError: true };
+			}
 
-			pi.appendEntry<SessionRecord>(SESSION_ENTRY, { sessionId: result.sessionId, model, thinking });
 			const { answer, ...rest } = result;
 			const details: Details = rest;
 			let text = answer;

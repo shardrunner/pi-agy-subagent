@@ -18,11 +18,12 @@ import register from "./index.ts";
 const here = dirname(fileURLToPath(import.meta.url));
 
 test(
-	"a session started from a codemode script can be resumed by id with its model and thinking",
+	"a failed session started from a codemode script can be resumed by id with its model and thinking",
 	{ timeout: 30_000 },
 	async () => {
 		const root = mkdtempSync(join(tmpdir(), "agy-codemode-"));
 		const oldDir = process.env.PI_CODING_AGENT_DIR;
+		const oldLog = process.env.FAKE_AGY_LOG;
 		process.env.PI_CODING_AGENT_DIR = root;
 		process.env.FAKE_AGY_LOG = join(root, "agy.jsonl");
 		try {
@@ -66,7 +67,8 @@ test(
 					assert.ok(message && message.role === "toolResult", id);
 					return JSON.stringify(message.content);
 				};
-				const script = `await tools.agy_subagent({ task: "review", model: "hydrogen", thinking: "low" }); return "filtered";`;
+				// A run that ends without an answer can be resumed; the script swallows its error.
+				const script = `try { await tools.agy_subagent({ task: "SCENARIO:silent", model: "hydrogen", thinking: "low" }); } catch {} return "filtered";`;
 				faux.setResponses([
 					call("script", "codemode", { code: script }),
 					(context) => {
@@ -81,7 +83,6 @@ test(
 				await session.prompt("Run agy from a script");
 				const scriptResult = toolResultText("script");
 				assert.match(scriptResult, /filtered/);
-				assert.doesNotMatch(scriptResult, /final answer/);
 				assert.match(scriptResult, /\[agy sessions: s1\]/);
 				// A script that returns the agent's text already shows its session; it gets no second one.
 				const resumeResult = toolResultText("resume");
@@ -100,6 +101,8 @@ test(
 		} finally {
 			if (oldDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 			else process.env.PI_CODING_AGENT_DIR = oldDir;
+			if (oldLog === undefined) delete process.env.FAKE_AGY_LOG;
+			else process.env.FAKE_AGY_LOG = oldLog;
 			rmSync(root, { recursive: true, force: true });
 		}
 	},
